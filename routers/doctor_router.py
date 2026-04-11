@@ -1,6 +1,5 @@
+import json
 import os
-import uuid
-import shutil
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
@@ -13,6 +12,16 @@ doctor_router = APIRouter(prefix="/doctor", tags=["名医管理"])
 
 DOCTOR_UPLOAD_DIR = "static/uploads/doctor"
 os.makedirs(DOCTOR_UPLOAD_DIR, exist_ok=True)
+
+
+# 安全解析 JSON 背景
+def parse_background(json_str):
+    try:
+        if not json_str:
+            return []
+        return json.loads(json_str)
+    except:
+        return []
 
 
 # ====================== 请求模型 ======================
@@ -40,14 +49,38 @@ class DoctorSaveRequest(BaseModel):
 @doctor_router.get("/list", summary="获取医生列表")
 def get_doctor_list(db: Session = Depends(get_db)):
     doctors = db.query(Doctor).order_by(Doctor.create_time.desc()).all()
+
+    # 🔥 手动格式化，彻底不返回 reviews
+    data = []
+    for d in doctors:
+        data.append({
+            "id": d.id,
+            "name": d.name,
+            "title": d.title,
+            "hospital": d.hospital,
+            "avatar": d.avatar,
+            "department": d.department,
+            "online": d.online,
+            "tags": d.tags,
+            "experience": d.experience,
+            "patients": d.patients,
+            "rating": float(d.rating),
+            "response_time": d.response_time,
+            "consult_price": d.consult_price,
+            "desc": d.desc,
+            "introduction": d.introduction,
+            "background": d.background,
+            "create_time": d.create_time.isoformat()
+        })
+
     return {
         "code": 200,
         "msg": "获取成功",
-        "data": doctors
+        "data": data
     }
 
 
-@doctor_router.get("/detail", summary="获取医生详情")
+@doctor_router.get("/detail", summary="获取医生详情（含评价）")
 def get_doctor_detail(id: int, db: Session = Depends(get_db)):
     doctor = db.query(Doctor).filter(Doctor.id == id).first()
     if not doctor:
@@ -56,7 +89,28 @@ def get_doctor_detail(id: int, db: Session = Depends(get_db)):
     return {
         "code": 200,
         "msg": "获取成功",
-        "data": doctor
+        "data": {
+            "id": doctor.id,
+            "name": doctor.name,
+            "title": doctor.title,
+            "hospital": doctor.hospital,
+            "avatar": doctor.avatar,
+            "tags": doctor.tags,
+            "rating": float(doctor.rating),
+            "desc": doctor.desc,
+            "introduction": doctor.introduction,
+            "background": parse_background(doctor.background), # 自动转数组
+            "reviews": [
+                {
+                    "id": r.id,
+                    "name": r.name,
+                    "avatar": r.avatar,
+                    "rating": float(r.rating),
+                    "content": r.content,
+                    "create_time": r.create_time
+                } for r in doctor.reviews
+            ]
+        }
     }
 
 
