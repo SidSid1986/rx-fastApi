@@ -1,8 +1,11 @@
-import json
 import os
+import uuid
+import json
+import shutil
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
+from sqlalchemy import or_
 from database import get_db
 from models.doctor_model import Doctor
 from datetime import datetime
@@ -12,16 +15,6 @@ doctor_router = APIRouter(prefix="/doctor", tags=["名医管理"])
 
 DOCTOR_UPLOAD_DIR = "static/uploads/doctor"
 os.makedirs(DOCTOR_UPLOAD_DIR, exist_ok=True)
-
-
-# 安全解析 JSON 背景
-def parse_background(json_str):
-    try:
-        if not json_str:
-            return []
-        return json.loads(json_str)
-    except:
-        return []
 
 
 # ====================== 请求模型 ======================
@@ -44,15 +37,40 @@ class DoctorSaveRequest(BaseModel):
     background: Optional[str] = Field("", description="专业背景JSON")
 
 
-# ====================== 接口 ======================
+# 安全解析JSON
+def safe_json(s):
+    try:
+        return json.loads(s) if s else []
+    except:
+        return []
 
-@doctor_router.get("/list", summary="获取医生列表")
-def get_doctor_list(db: Session = Depends(get_db)):
-    doctors = db.query(Doctor).order_by(Doctor.create_time.desc()).all()
 
-    # 🔥 手动格式化，彻底不返回 reviews
+# ====================== 接口 =====================
+@doctor_router.get("/list", summary="获取医生列表（支持搜索：姓名、科室）")
+def get_doctor_list(
+    keyword: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    query = db.query(Doctor).order_by(Doctor.create_time.desc())
+
+    # 只搜：姓名 / 科室
+    if keyword:
+        query = query.filter(
+            or_(
+                Doctor.name.like(f"%{keyword}%"),
+                Doctor.department.like(f"%{keyword}%")
+            )
+        )
+
+    doctors = query.all()
+
     data = []
     for d in doctors:
+        # 标签转数组
+        tag_list = []
+        if d.tags:
+            tag_list = [{"name": t.strip()} for t in d.tags.split(",")]
+
         data.append({
             "id": d.id,
             "name": d.name,
@@ -61,7 +79,7 @@ def get_doctor_list(db: Session = Depends(get_db)):
             "avatar": d.avatar,
             "department": d.department,
             "online": d.online,
-            "tags": d.tags,
+            "tags": tag_list,
             "experience": d.experience,
             "patients": d.patients,
             "rating": float(d.rating),
@@ -69,7 +87,7 @@ def get_doctor_list(db: Session = Depends(get_db)):
             "consult_price": d.consult_price,
             "desc": d.desc,
             "introduction": d.introduction,
-            "background": d.background,
+            "background": safe_json(d.background),
             "create_time": d.create_time.isoformat()
         })
 
@@ -79,12 +97,17 @@ def get_doctor_list(db: Session = Depends(get_db)):
         "data": data
     }
 
-
-@doctor_router.get("/detail", summary="获取医生详情（含评价）")
+# ====================== 追加：医生详情接口 ======================
+@doctor_router.get("/detail", summary="医生详情（含评价）")
 def get_doctor_detail(id: int, db: Session = Depends(get_db)):
     doctor = db.query(Doctor).filter(Doctor.id == id).first()
     if not doctor:
         raise HTTPException(status_code=404, detail="医生不存在")
+
+    # 标签转数组
+    tag_list = []
+    if doctor.tags:
+        tag_list = [{"name": t.strip()} for t in doctor.tags.split(",")]
 
     return {
         "code": 200,
@@ -95,11 +118,18 @@ def get_doctor_detail(id: int, db: Session = Depends(get_db)):
             "title": doctor.title,
             "hospital": doctor.hospital,
             "avatar": doctor.avatar,
-            "tags": doctor.tags,
+            "department": doctor.department,
+            "online": doctor.online,
+            "tags": tag_list,
+            "experience": doctor.experience,
+            "patients": doctor.patients,
             "rating": float(doctor.rating),
+            "response_time": doctor.response_time,
+            "consult_price": doctor.consult_price,
             "desc": doctor.desc,
             "introduction": doctor.introduction,
-            "background": parse_background(doctor.background), # 自动转数组
+            "background": safe_json(doctor.background),
+            "create_time": doctor.create_time.isoformat(),
             "reviews": [
                 {
                     "id": r.id,
@@ -114,10 +144,10 @@ def get_doctor_detail(id: int, db: Session = Depends(get_db)):
     }
 
 
-@doctor_router.post("/save", summary="新增或修改医生信息")
+@doctor_router.post("/save", summary="新增/修改医生")
 def save_doctor(
-        request: DoctorSaveRequest,
-        db: Session = Depends(get_db)
+    request: DoctorSaveRequest,
+    db: Session = Depends(get_db)
 ):
     if request.id:
         doctor = db.query(Doctor).filter(Doctor.id == request.id).first()
@@ -171,7 +201,7 @@ def save_doctor(
     return {
         "code": 200,
         "msg": "保存成功",
-        "data": doctor
+        "data": doctor.id
     }
 
 
@@ -190,28 +220,52 @@ def delete_doctor(id: int, db: Session = Depends(get_db)):
 
 
 @doctor_router.post("/upload_avatar", summary="上传医生头像")
-async def upload_doctor_avatar(file: UploadFile = File(...)):
-    if not file.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="只能上传图片")
-
-    original = file.filename
-    ext = original.rsplit(".", 1)[1].lower() if "." in original else "jpg"
-    allowed = ["jpg", "jpeg", "png", "gif", "webp"]
-    if ext not in allowed:
-        raise HTTPException(status_code=400, detail="不支持的图片格式")
-
-    filename = f"{uuid.uuid4()}.{ext}"
-    path = os.path.join(DOCTOR_UPLOAD_DIR, filename)
-
+def upload_avatar(file: UploadFile = File(...)):
     try:
-        with open(path, "wb") as f:
-            shutil.copyfileobj(file.file, f)
-    except:
-        raise HTTPException(status_code=500, detail="头像保存失败")
+        ext = os.path.splitext(file.filename)[-1]
+        filename = f"{uuid.uuid4()}{ext}"
+        save_path = os.path.join(DOCTOR_UPLOAD_DIR, filename)
 
-    avatar_url = f"/static/uploads/doctor/{filename}"
-    return {
-        "code": 200,
-        "msg": "上传成功",
-        "data": {"url": avatar_url}
-    }
+        with open(save_path, "wb") as f:
+            shutil.copyfileobj(file.file, f)
+
+        url = f"/static/uploads/doctor/{filename}"
+        return {
+            "code": 200,
+            "msg": "上传成功",
+            "data": {"url": url}
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"上传失败：{str(e)}")
+
+
+# ====================== 新增：提交评价 ======================
+from pydantic import BaseModel
+from models.review_model import Review
+from datetime import datetime
+
+class ReviewCreateRequest(BaseModel):
+    doctor_id: int
+    rating: float
+    content: str
+
+@doctor_router.post("/add_review", summary="提交医生评价")
+def add_review(
+    request: ReviewCreateRequest,
+    db: Session = Depends(get_db)
+):
+    doctor = db.query(Doctor).filter(Doctor.id == request.doctor_id).first()
+    if not doctor:
+        raise HTTPException(status_code=404, detail="医生不存在")
+
+    review = Review(
+        doctor_id=request.doctor_id,
+        name="患者",
+        avatar="/static/default-avatar.png",
+        rating=request.rating,
+        content=request.content,
+        create_time=datetime.now().strftime("%Y-%m-%d %H:%M")
+    )
+    db.add(review)
+    db.commit()
+    return {"code":200, "msg":"评价成功"}

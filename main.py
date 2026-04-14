@@ -11,6 +11,8 @@ from routers.doctor_router import doctor_router
 from routers.function_router import function_router
 from routers.knowledge_router import knowledge_router
 from routers.post_router import post_router
+from routers.community_router import community_router
+from routers.recommend_doctor_router  import recommend_doctor_router
 
 
 
@@ -52,6 +54,9 @@ app.include_router(doctor_router, prefix=GLOBAL_PREFIX)
 app.include_router(function_router, prefix=GLOBAL_PREFIX)
 app.include_router(knowledge_router, prefix=GLOBAL_PREFIX)
 app.include_router(post_router, prefix=GLOBAL_PREFIX)
+app.include_router(community_router, prefix=GLOBAL_PREFIX)
+
+app.include_router(recommend_doctor_router, prefix=GLOBAL_PREFIX)
 
 
 
