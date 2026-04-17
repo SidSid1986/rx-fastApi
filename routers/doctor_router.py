@@ -46,30 +46,38 @@ def safe_json(s):
 
 
 # ====================== 接口 =====================
-@doctor_router.get("/list", summary="获取医生列表（支持搜索：姓名、科室）")
+@doctor_router.get("/list", summary="获取医生列表（分页+搜索+科室）")
 def get_doctor_list(
     keyword: Optional[str] = None,
+    department: Optional[str] = None,  # 科室筛选
+    page: int = 1,                      # 页码，默认第1页
+    limit: int = 5,                     # 每页5条（前端上拉加载用）
     db: Session = Depends(get_db)
 ):
     query = db.query(Doctor).order_by(Doctor.create_time.desc())
 
-    # 只搜：姓名 / 科室
+    # 1. 关键词搜索（姓名/职称/医院）
     if keyword:
         query = query.filter(
             or_(
                 Doctor.name.like(f"%{keyword}%"),
-                Doctor.department.like(f"%{keyword}%")
+                Doctor.title.like(f"%{keyword}%"),
+                Doctor.hospital.like(f"%{keyword}%")
             )
         )
 
-    doctors = query.all()
+    # 2. 科室筛选（精准匹配）
+    if department:
+        query = query.filter(Doctor.department == department)
+
+    # 3. 分页计算
+    total = query.count()          # 总条数
+    skip = (page - 1) * limit      # 跳过多少条
+    doctors = query.offset(skip).limit(limit).all()
 
     data = []
     for d in doctors:
-        # 标签转数组
-        tag_list = []
-        if d.tags:
-            tag_list = [{"name": t.strip()} for t in d.tags.split(",")]
+        tag_list = [{"name": t.strip()} for t in d.tags.split(",")] if d.tags else []
 
         data.append({
             "id": d.id,
@@ -94,9 +102,12 @@ def get_doctor_list(
     return {
         "code": 200,
         "msg": "获取成功",
-        "data": data
+        "data": data,
+        "total": total,        # 总条数
+        "page": page,          # 当前页
+        "limit": limit,        # 每页条数
+        "pages": total // limit + (1 if total % limit > 0 else 0) # 总页数
     }
-
 # ====================== 追加：医生详情接口 ======================
 @doctor_router.get("/detail", summary="医生详情（含评价）")
 def get_doctor_detail(id: int, db: Session = Depends(get_db)):
