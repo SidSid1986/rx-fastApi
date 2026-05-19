@@ -9,6 +9,12 @@ from typing import Optional
 
 knowledge_router = APIRouter(prefix="/knowledge", tags=["健康知识"])
 
+# 时间格式化（去掉T，正常显示）
+def format_time(dt: datetime):
+    if not dt:
+        return ""
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
 # ======================
 # 请求体模型（统一用 save）
 # ======================
@@ -52,12 +58,12 @@ def get_list(
             "image": item.image,
             "author": item.author,
             "view_count": item.view_count,
-            "create_time": item.create_time
+            "create_time": format_time(item.create_time)  # 时间格式化
         })
     return {"code": 200, "msg": "成功", "data": res, "total": total}
 
 # ======================
-# 2. 详情
+# 2. 详情（已修复：返回create_time，去掉T）
 # ======================
 @knowledge_router.get("/detail")
 def get_detail(id: int, db: Session = Depends(get_db)):
@@ -71,7 +77,8 @@ def get_detail(id: int, db: Session = Depends(get_db)):
             "title": item.title,
             "desc": item.description,
             "content": item.content,
-            "image": item.image
+            "image": item.image,
+            "create_time": format_time(item.create_time)  # 这里加上了！
         }
     }
 
@@ -88,7 +95,10 @@ def save_knowledge(req: KnowledgeSaveRequest, db: Session = Depends(get_db)):
         item.description = req.desc
         item.content = req.content
         item.image = req.image
+        # 编辑也更新时间
+        item.create_time = datetime.now()
     else:
+        # 新增自动写入时间
         item = Knowledge(
             title=req.title,
             description=req.desc,

@@ -19,6 +19,13 @@ class PostCreate(BaseModel):
     content: str
 
 
+# 格式化时间函数
+def format_time(dt: datetime):
+    if not dt:
+        return None
+    return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+
 # 列表（带分页+搜索，给admin用）
 @community_router.get("/list")
 def list_post(
@@ -42,9 +49,22 @@ def list_post(
     skip = (page - 1) * limit
     posts = query.offset(skip).limit(limit).all()
 
+    # 格式化时间
+    result = []
+    for p in posts:
+        item = {
+            "id": p.id,
+            "username": p.username,
+            "avatar": p.avatar,
+            "title": p.title,
+            "content": p.content,
+            "create_time": format_time(p.create_time)
+        }
+        result.append(item)
+
     return {
         "code": 200,
-        "data": posts,
+        "data": result,
         "total": total
     }
 
@@ -92,10 +112,40 @@ def delete_post(id: int, db: Session = Depends(get_db)):
 def detail_post(id: int, db: Session = Depends(get_db)):
     post = db.query(CommunityPost).filter(CommunityPost.id == id).first()
     if not post:
-        raise HTTPException(status_code=404)
+        raise HTTPException(status_code=404, detail="帖子不存在")
+
     comments = db.query(CommunityComment).filter(CommunityComment.post_id == id).order_by(
         CommunityComment.id.asc()).all()
-    return {"code": 200, "data": {"post": post, "comments": comments}}
+
+    # 格式化帖子时间
+    post_data = {
+        "id": post.id,
+        "username": post.username,
+        "avatar": post.avatar,
+        "title": post.title,
+        "content": post.content,
+        "create_time": format_time(post.create_time)
+    }
+
+    # 格式化评论时间
+    comment_list = []
+    for c in comments:
+        comment_list.append({
+            "id": c.id,
+            "post_id": c.post_id,
+            "username": c.username,
+            "avatar": c.avatar,
+            "content": c.content,
+            "create_time": format_time(c.create_time)
+        })
+
+    return {
+        "code": 200,
+        "data": {
+            "post": post_data,
+            "comments": comment_list
+        }
+    }
 
 
 # ====================== 评论/回帖 ======================
@@ -112,7 +162,8 @@ def add_comment(req: CommentCreate, db: Session = Depends(get_db)):
         post_id=req.post_id,
         username=req.username,
         avatar=req.avatar,
-        content=req.content
+        content=req.content,
+        create_time=datetime.now()
     )
     db.add(c)
     db.commit()
@@ -125,7 +176,21 @@ def comment_list(post_id: int, db: Session = Depends(get_db)):
     comments = db.query(CommunityComment) \
         .filter(CommunityComment.post_id == post_id) \
         .order_by(CommunityComment.id.asc()).all()
-    return {"code": 200, "data": comments}
+
+    # 格式化时间
+    result = []
+    for c in comments:
+        item = {
+            "id": c.id,
+            "post_id": c.post_id,
+            "username": c.username,
+            "avatar": c.avatar,
+            "content": c.content,
+            "create_time": format_time(c.create_time)
+        }
+        result.append(item)
+
+    return {"code": 200, "data": result}
 
 
 # ====================== 【后台必备】删除评论 ======================
